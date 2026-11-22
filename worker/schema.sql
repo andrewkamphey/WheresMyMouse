@@ -31,3 +31,20 @@ CREATE TABLE IF NOT EXISTS breakdown (
   n      INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, metric, dim, value)
 );
+
+-- The Mac App Store's numbers, from Apple's reports (worker/asc.js, a daily cron), never from the app, which
+-- sends nothing. day is the report's date (Apple's day, Pacific time), a row per day, country, kind and currency.
+-- A database created before these tables (12 Nov 2026) gets them from worker/add-appstore.sql.
+CREATE TABLE IF NOT EXISTS asc_sales (
+  day      TEXT NOT NULL,
+  country  TEXT NOT NULL DEFAULT '',
+  kind     TEXT NOT NULL,              -- download | redownload | update | unlock
+  units    INTEGER NOT NULL DEFAULT 0, -- negative for refunds
+  proceeds REAL NOT NULL DEFAULT 0,    -- total developer proceeds, in currency
+  currency TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (day, country, kind, currency)
+);
+-- The days whose sales report has been read (with no sales Apple has no report, and there's no row in asc_sales).
+CREATE TABLE IF NOT EXISTS asc_days (day TEXT PRIMARY KEY, fetched TEXT NOT NULL);
+-- App Store impressions and product page views, from the Analytics Reports API (once a request exists).
+CREATE TABLE IF NOT EXISTS asc_views (day TEXT PRIMARY KEY, impressions INTEGER NOT NULL DEFAULT 0, page_views INTEGER NOT NULL DEFAULT 0);

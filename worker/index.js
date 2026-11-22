@@ -1,5 +1,7 @@
 // wheresmymouse.com: serves site/ as static assets, and counts page views and downloads in D1
 // for the /stats page. Only the paths in wrangler.jsonc's run_worker_first reach this code first.
+// A daily cron reads Apple's reports for the Mac App Store numbers on /stats (asc.js).
+import { pullAppStore, appStoreStats } from './asc.js';
 
 const RELEASES = 'https://github.com/andrewkamphey/WheresMyMouse/releases/latest/download/';
 const DOWNLOADS = { '/download': 'WheresMyMouse.dmg', '/download.zip': 'WheresMyMouse.zip' };
@@ -253,6 +255,15 @@ export default {
         { headers: { 'cache-control': 'public, max-age=60' } });
     }
 
+    if (url.pathname === '/api/appstore') {
+      return Response.json(await appStoreStats(env), { headers: { 'cache-control': 'public, max-age=300' } });
+    }
+
     return env.ASSETS.fetch(req);
+  },
+
+  // The daily cron (wrangler.jsonc): the Mac App Store's reports for /stats.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(pullAppStore(env));
   },
 };

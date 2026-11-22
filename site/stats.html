@@ -18,6 +18,8 @@
     --link: #6aa6ff;
     --visitors: #4a8dff;
     --downloads: #2fae4f;
+    --appstore: #8f7bff;
+    --unlocks: #f2b33d;
     --up: #5fd17f;
     --down: #ff7a70;
     color-scheme: dark;
@@ -34,6 +36,7 @@
   .seg button { font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; padding: 6px 12px; border-radius: 7px; cursor: pointer; }
   .seg button[aria-pressed="true"] { background: #2a2f4a; color: var(--text); }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  #mas-tiles { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
   .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
   .tile .k { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
   .tile .k i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
@@ -93,7 +96,17 @@
   </details>
   <p class="note">Visitors are counted once per day without cookies; bots are filtered by user agent. Downloads are clicks through wheresmymouse.com/download from someone who visited the site that day or followed a link; requests with neither (scanners and bots) are left out. Times are UTC.</p>
 
-  <h2 class="src-head">Where visitors come from <span>· last 30 days</span></h2>
+  <h2 class="src-head">Mac App Store <span>· from Apple’s daily reports</span></h2>
+  <p class="sub" id="mas-sub">Loading…</p>
+  <div id="mas-body" hidden>
+    <div class="tiles" id="mas-tiles"></div>
+    <div class="card"><h2 id="h-mas-dl">App Store downloads</h2><div id="c-mas-dl"></div><div class="tip"></div></div>
+    <div class="card"><h2 id="h-mas-un">Unlocks</h2><div id="c-mas-un"></div><div class="tip"></div></div>
+    <div class="card"><h2>By period</h2><div id="t-mas"></div></div>
+    <p class="note">From App Store Connect, not the app, which sends nothing. Apple’s reports run a day or two behind and use its day in Pacific time, so these numbers end at the newest report, not today. Downloads are first downloads; redownloads are installs by someone who already had it. Unlocks are the $9.99 in-app purchase, refunds subtracted, and proceeds are what Apple pays out after its commission, in each payout currency. Unlocks bought in the direct download aren’t included.</p>
+  </div>
+
+  <h2 class="src-head">Where website visitors come from <span>· last 30 days</span></h2>
   <p class="sub" id="src-sub">Loading…</p>
   <div class="card"><h2>Sources</h2><div id="t-source"></div></div>
   <p class="note">Source is the site that sent the visitor (google, tiktok, github…), or direct when the browser didn't say. Each visitor counts once a day, and a download is credited to where that visitor came from. Downloads from a link straight to /download (like the one in the GitHub README) count without a visit, so a source's download rate can go over 100%. No cookies or IP addresses are stored.</p>
@@ -101,7 +114,7 @@
 
 <script>
 (function () {
-  var data = {}, gh = null;
+  var data = {}, gh = null, since = '';
   var range = localGet('wmm-stats-range') || '30';
   var fmt = new Intl.NumberFormat('en-US');
   var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -117,24 +130,21 @@
     return MON[+key.slice(5, 7) - 1] + ' ' + +key.slice(8);
   }
 
-  // Buckets for the chosen range: [{key, view, visitor, download}], oldest first.
-  function buckets(r) {
-    var out = [], t = todayUTC();
+  // Buckets for the chosen range, oldest first: [{key, <metric>: n, …}]. src[day][metric] holds the counts,
+  // and the last bucket holds `end` (today unless given).
+  function buckets(r, src, metrics, end) {
+    var out = [], t = end || todayUTC();
+    function val(day, m) { return (src[day] && src[day][m]) || 0; }
+    function row(key) { var o = { key: key }; metrics.forEach(function (m) { o[m] = val(key, m); }); return o; }
     if (r === 'm') {
       var start = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() - 11, 1));
-      for (var i = 0; i < 12; i++) {
-        var m = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1));
-        out.push({ key: iso(m).slice(0, 7), view: 0, visitor: 0, download: 0 });
-      }
-      Object.keys(data).forEach(function (day) {
+      for (var i = 0; i < 12; i++) out.push(row(iso(new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1))).slice(0, 7)));
+      Object.keys(src).forEach(function (day) {
         var b = out.find(function (o) { return o.key === day.slice(0, 7); });
-        if (b) ['view', 'visitor', 'download'].forEach(function (m) { b[m] += get(day, m); });
+        if (b) metrics.forEach(function (m) { b[m] += val(day, m); });
       });
     } else {
-      for (var n = +r - 1; n >= 0; n--) {
-        var d = iso(addDays(t, -n));
-        out.push({ key: d, view: get(d, 'view'), visitor: get(d, 'visitor'), download: get(d, 'download') });
-      }
+      for (var n = +r - 1; n >= 0; n--) out.push(row(iso(addDays(t, -n))));
     }
     return out;
   }
@@ -142,11 +152,13 @@
   function sumRange(from, to, m) { // inclusive ISO days
     var s = 0; Object.keys(data).forEach(function (d) { if (d >= from && d <= to) s += get(d, m); }); return s;
   }
+  // what: '' leaves out the "vs …" part, so the tile shows only the change
   function delta(cur, prev, what) {
-    if (!prev) return cur ? '<span class="up">new</span> vs ' + what : 'no change vs ' + what;
+    var vs = what ? ' vs ' + what : '';
+    if (!prev) return cur ? '<span class="up">new</span>' + vs : 'no change' + vs;
     var p = Math.round((cur - prev) / prev * 100);
     var cls = p > 0 ? 'up' : p < 0 ? 'down' : '';
-    return '<b class="' + cls + '">' + (p > 0 ? '+' : p < 0 ? '−' : '±') + Math.abs(p) + '%</b> vs ' + what + ' (' + fmt.format(prev) + ')';
+    return '<b class="' + cls + '">' + (p > 0 ? '+' : p < 0 ? '−' : '±') + Math.abs(p) + '%</b>' + (what ? vs + ' (' + fmt.format(prev) + ')' : '');
   }
 
   function tiles() {
@@ -162,12 +174,11 @@
     var html = [
       tile('Visitors today', get(td, 'visitor'), delta(get(td, 'visitor'), get(yd, 'visitor'), 'yesterday'), 'var(--visitors)'),
       tile('Downloads today', get(td, 'download'), delta(get(td, 'download'), get(yd, 'download'), 'yesterday'), 'var(--downloads)'),
-      tile('Visitors this month', monthVis, delta(monthVis, prevVis, 'same point last month'), 'var(--visitors)'),
-      tile('Downloads this month', monthDl, delta(monthDl, prevDl, 'same point last month'), 'var(--downloads)'),
+      tile('Visitors this month', monthVis, delta(monthVis, prevVis, ''), 'var(--visitors)'),
+      tile('Downloads this month', monthDl, delta(monthDl, prevDl, ''), 'var(--downloads)'),
       tile('Download rate this month', rate, 'downloads ÷ visitors · last month ' + prevRate),
       tile('All-time downloads', gh !== null ? gh : all('download'),
-        gh !== null ? fmt.format(all('download')) + ' via the site since tracking began · total from GitHub Releases'
-                    : 'via the site since tracking began'),
+        gh !== null ? fmt.format(all('download')) + ' since ' + since + ' · total from GitHub Releases' : 'since ' + since),
       tile('All-time page views', all('view'), fmt.format(all('visitor')) + ' visitor-days'),
       tile('Unverified hits this month', sumRange(ms, td, 'download_direct'),
         'requests to /download with no visit and no link, mostly bots · not counted as downloads')
@@ -229,7 +240,7 @@
 
   function render() {
     document.querySelectorAll('.seg button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.range === range); });
-    var rows = buckets(range), per = range === 'm' ? 'per month' : 'per day';
+    var rows = buckets(range, data, ['view', 'visitor', 'download']), per = range === 'm' ? 'per month' : 'per day';
     var tv = rows.reduce(function (s, r) { return s + r.visitor; }, 0), tdl = rows.reduce(function (s, r) { return s + r.download; }, 0);
     document.getElementById('h-vis').innerHTML = 'Visitors <span>' + per + ' · ' + fmt.format(tv) + ' total</span>';
     document.getElementById('h-dl').innerHTML = 'Downloads <span>' + per + ' · ' + fmt.format(tdl) + ' total' +
@@ -244,6 +255,92 @@
     });
     document.getElementById('table').innerHTML = t;
     tiles();
+    if (mas) renderMas();
+  }
+
+  // Mac App Store: Apple's daily reports, read by a daily cron (worker/asc.js) and served at /api/appstore.
+  // mas.days[day] = { download, redownload, update, unlock, impressions, page_views }, mas.money[day] = { USD: n, … }.
+  var mas = null;
+  var MAS_KEYS = ['download', 'redownload', 'unlock', 'impressions', 'page_views'];
+
+  function longDate(d) { return +d.slice(8) + ' ' + MON[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4); }
+  function pct(a, b) { return b ? (a / b * 100).toFixed(1) + '%' : 'n/a'; }
+
+  function loadMas(res) {
+    if (!res.last) return null;
+    var days = {}, money = {};
+    res.sales.forEach(function (r) {
+      var d = days[r.day] = days[r.day] || {};
+      d[r.kind] = (d[r.kind] || 0) + r.units;
+      if (r.kind === 'unlock' && r.currency) {
+        var m = money[r.day] = money[r.day] || {};
+        m[r.currency] = (m[r.currency] || 0) + r.proceeds;
+      }
+    });
+    res.views.forEach(function (r) {
+      var d = days[r.day] = days[r.day] || {};
+      d.impressions = r.impressions; d.page_views = r.page_views;
+    });
+    return { last: res.last, end: new Date(res.last + 'T00:00:00Z'), days: days, money: money, views: res.views.length > 0 };
+  }
+
+  function masSum(from, to) { // inclusive ISO days
+    var s = { money: {} };
+    MAS_KEYS.forEach(function (k) { s[k] = 0; });
+    Object.keys(mas.days).forEach(function (d) {
+      if (d >= from && d <= to) MAS_KEYS.forEach(function (k) { s[k] += mas.days[d][k] || 0; });
+    });
+    Object.keys(mas.money).forEach(function (d) {
+      if (d >= from && d <= to) Object.keys(mas.money[d]).forEach(function (c) { s.money[c] = (s.money[c] || 0) + mas.money[d][c]; });
+    });
+    return s;
+  }
+
+  // Proceeds come in each payout currency (Apple converts only in its monthly financial reports), biggest first.
+  function money(m, limit) {
+    var list = Object.keys(m).filter(function (c) { return Math.abs(m[c]) >= 0.005; })
+      .sort(function (a, b) { return m[b] - m[a]; }).slice(0, limit || 99);
+    if (!list.length) return '$0';
+    return list.map(function (c) { return new Intl.NumberFormat('en-US', { style: 'currency', currency: c }).format(m[c]); }).join(' + ');
+  }
+
+  function renderMas() {
+    var last = mas.last, e = mas.end;
+    var cur = masSum(iso(addDays(e, -29)), last), prev = masSum(iso(addDays(e, -59)), iso(addDays(e, -30))), all = masSum('0000', last);
+    var currencies = Object.keys(cur.money).filter(function (c) { return Math.abs(cur.money[c]) >= 0.005; }).length;
+    var html = [
+      tile('Downloads, 30 days', cur.download, delta(cur.download, prev.download, 'the 30 days before'), 'var(--appstore)'),
+      tile('Unlocks, 30 days', cur.unlock, delta(cur.unlock, prev.unlock, 'the 30 days before'), 'var(--unlocks)'),
+      tile('Proceeds, 30 days', money(cur.money, 1) + (currencies > 1 ? '+' : ''),
+        currencies > 1 ? money(cur.money) : 'what Apple pays out · all time ' + money(all.money)),
+      tile('Unlock rate, 30 days', pct(cur.unlock, cur.download), 'unlocks ÷ downloads · all time ' + pct(all.unlock, all.download)),
+      // five fit one row; all-time totals are also in the By period table
+      mas.views ? tile('Page views, 30 days', cur.page_views, fmt.format(cur.impressions) + ' impressions in search and browse')
+        : tile('All-time downloads', all.download, fmt.format(all.redownload) + ' redownloads · ' + fmt.format(all.unlock) + ' unlocks')
+    ];
+    document.getElementById('mas-tiles').innerHTML = html.join('');
+
+    var rows = buckets(range, mas.days, ['download', 'redownload', 'unlock'], e), per = range === 'm' ? 'per month' : 'per day';
+    var td = rows.reduce(function (s, r) { return s + r.download; }, 0), tu = rows.reduce(function (s, r) { return s + r.unlock; }, 0);
+    document.getElementById('h-mas-dl').innerHTML = 'App Store downloads <span>' + per + ' · ' + fmt.format(td) + ' total</span>';
+    document.getElementById('h-mas-un').innerHTML = 'Unlocks <span>' + per + ' · ' + fmt.format(tu) + ' total' +
+      (td ? ' · ' + pct(tu, td) + ' of downloads' : '') + '</span>';
+    bars(document.getElementById('c-mas-dl'), rows, 'download', 'var(--appstore)', function (r) {
+      return 'downloads' + (r.redownload ? ' · ' + fmt.format(r.redownload) + ' redownloads' : '');
+    });
+    bars(document.getElementById('c-mas-un'), rows, 'unlock', 'var(--unlocks)', function (r) {
+      return 'unlocks' + (r.download ? ' · ' + pct(r.unlock, r.download) + ' of downloads' : '');
+    });
+
+    var t = '<tr><th>Period</th><th>Downloads</th><th>Redownloads</th><th>Unlocks</th><th>Unlock rate</th><th>Proceeds</th>' +
+      (mas.views ? '<th>Impressions</th><th>Page views</th>' : '') + '</tr>';
+    [['Newest day', 0], ['Last 7 days', 6], ['Last 30 days', 29], ['All time', null]].forEach(function (p) {
+      var s = masSum(p[1] === null ? '0000' : iso(addDays(e, -p[1])), last);
+      t += '<tr><td>' + p[0] + '</td><td>' + fmt.format(s.download) + '</td><td>' + fmt.format(s.redownload) + '</td><td>' +
+        fmt.format(s.unlock) + '</td><td>' + pct(s.unlock, s.download) + '</td><td>' + money(s.money) + '</td>' +
+        (mas.views ? '<td>' + fmt.format(s.impressions) + '</td><td>' + fmt.format(s.page_views) + '</td>' : '') + '</tr>';
+    });
+    document.getElementById('t-mas').innerHTML = '<div class="scroll"><table>' + t + '</table></div>';
   }
 
   document.querySelectorAll('.seg button').forEach(function (b) {
@@ -253,6 +350,7 @@
   fetch('/api/stats').then(function (r) { if (!r.ok) throw r.status; return r.json(); }).then(function (rows) {
     rows.forEach(function (r) { (data[r.day] = data[r.day] || {})[r.metric] = r.n; });
     var days = Object.keys(data).sort();
+    if (days.length) since = label(days[0]) + ', ' + days[0].slice(0, 4);
     document.getElementById('sub').textContent = days.length
       ? 'Tracking since ' + label(days[0]) + ', ' + days[0].slice(0, 4) + '. Updated ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.'
       : 'Tracking just started. Numbers appear as people visit.';
@@ -260,6 +358,17 @@
   }).catch(function () {
     document.getElementById('sub').textContent = 'Couldn’t load stats right now.';
     render();
+  });
+
+  fetch('/api/appstore').then(function (r) { if (!r.ok) throw r.status; return r.json(); }).then(function (res) {
+    mas = loadMas(res);
+    var sub = document.getElementById('mas-sub');
+    if (!mas) { sub.textContent = 'No reports from Apple yet. A daily job reads them once they’re out.'; return; }
+    sub.textContent = 'Newest report: ' + longDate(mas.last) + '.' + (mas.views ? '' : ' Impressions and product page views appear once an analytics report request exists in App Store Connect.');
+    document.getElementById('mas-body').hidden = false;
+    renderMas();
+  }).catch(function () {
+    document.getElementById('mas-sub').textContent = 'App Store numbers aren’t available right now.';
   });
 
   // All-time total from GitHub Releases, which includes downloads from before site tracking began.

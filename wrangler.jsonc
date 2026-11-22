@@ -12,6 +12,9 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "wheresmymouse-stats", "database_id": "dd587a8e-e2bc-48fa-9bc3-952ac2394d51" }
   ],
+  // daily at 15:00 UTC, after Apple's sales report for the day before is out: the Mac App Store numbers on
+  // /stats (worker/asc.js; secrets ASC_KEY_ID and ASC_PRIVATE_KEY, a key with the Sales role)
+  "triggers": { "crons": ["0 15 * * *"] },
   "routes": [
     { "pattern": "wheresmymouse.com", "custom_domain": true },
     { "pattern": "www.wheresmymouse.com", "custom_domain": true }
