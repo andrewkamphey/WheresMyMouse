@@ -114,7 +114,7 @@
 
 <script>
 (function () {
-  var data = {}, gh = null, since = '';
+  var data = {}, gh, since = ''; // gh: GitHub's all-time total; undefined while loading, null if it failed
   var range = localGet('wmm-stats-range') || '30';
   var fmt = new Intl.NumberFormat('en-US');
   var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -177,8 +177,9 @@
       tile('Visitors this month', monthVis, delta(monthVis, prevVis, ''), 'var(--visitors)'),
       tile('Downloads this month', monthDl, delta(monthDl, prevDl, ''), 'var(--downloads)'),
       tile('Download rate this month', rate, 'downloads ÷ visitors · last month ' + prevRate),
-      tile('All-time downloads', gh !== null ? gh : all('download'),
-        gh !== null ? fmt.format(all('download')) + ' since ' + since + ' · total from GitHub Releases' : 'since ' + since),
+      // waits for GitHub's total so the number doesn't jump from the site's count to it
+      tile('All-time downloads', gh === undefined ? '…' : gh !== null ? gh : all('download'),
+        gh ? fmt.format(all('download')) + ' since ' + since + ' · total from GitHub Releases' : 'since ' + since),
       tile('All-time page views', all('view'), fmt.format(all('visitor')) + ' visitor-days'),
       tile('Unverified hits this month', sumRange(ms, td, 'download_direct'),
         'requests to /download with no visit and no link, mostly bots · not counted as downloads')
@@ -375,7 +376,7 @@
   fetch('https://api.github.com/repos/andrewkamphey/WheresMyMouse/releases?per_page=100').then(function (r) { return r.json(); }).then(function (rel) {
     gh = rel.reduce(function (s, r) { return s + r.assets.reduce(function (a, x) { return a + x.download_count; }, 0); }, 0);
     tiles();
-  }).catch(function () {});
+  }).catch(function () { gh = null; tiles(); });
 })();
 </script>
 <script>
